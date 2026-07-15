@@ -1,65 +1,146 @@
-import Image from "next/image";
+"use client";
 
-export default function Home() {
+import { useEffect, useState } from "react";
+import Link from "next/link";
+import AppLayout from "@/components/AppLayout";
+import StatCard from "@/components/StatCard";
+import { formatCurrency } from "@/lib/utils";
+
+interface DashboardData {
+  vehiclesCount: number;
+  companiesCount: number;
+  employeesCount: number;
+  totalRevenue: number;
+  totalDebt: number;
+  upcomingMaintenance: { vehicle_name: string; scheduled_date: string; description: string | null }[];
+}
+
+export default function DashboardPage() {
+  const [data, setData] = useState<DashboardData | null>(null);
+
+  useEffect(() => {
+    async function load() {
+      const [vehicles, companies, employees, maintenance] = await Promise.all([
+        fetch("/api/vehicles").then((r) => r.json()),
+        fetch("/api/companies").then((r) => r.json()),
+        fetch("/api/employees").then((r) => r.json()),
+        fetch("/api/monthly-costs").then((r) => r.json()),
+      ]);
+
+      const now = new Date();
+      const from = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-01`;
+      const to = now.toISOString().split("T")[0];
+
+      const report = await fetch(`/api/reports?from=${from}&to=${to}`).then((r) => r.json());
+
+      const totalDebt = companies.reduce((s: number, c: { balance: number }) => s + Math.max(0, c.balance), 0);
+
+      const upcoming = (maintenance.maintenance || [])
+        .filter((m: { is_completed: number; scheduled_date: string }) => !m.is_completed && m.scheduled_date >= to)
+        .slice(0, 5);
+
+      setData({
+        vehiclesCount: vehicles.length,
+        companiesCount: companies.length,
+        employeesCount: employees.employees?.length || 0,
+        totalRevenue: report.totals?.revenue || 0,
+        totalDebt,
+        upcomingMaintenance: upcoming,
+      });
+    }
+    load();
+  }, []);
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the page.tsx file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
-        </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={16}
+    <AppLayout>
+      <div className="mb-8">
+        <h1 className="text-2xl font-bold text-slate-800">لوحة التحكم</h1>
+        <p className="text-slate-500 mt-1">نظرة عامة على نشاطك</p>
+      </div>
+
+      {data ? (
+        <>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
+            <StatCard title="عدد العربيات" value={String(data.vehiclesCount)} color="blue" />
+            <StatCard title="عدد الشركات" value={String(data.companiesCount)} color="blue" />
+            <StatCard title="عدد الموظفين" value={String(data.employeesCount)} color="blue" />
+            <StatCard
+              title="إيرادات الشهر"
+              value={formatCurrency(data.totalRevenue)}
+              color="green"
             />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
-      </main>
-    </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div className="bg-white rounded-xl shadow-sm p-6">
+              <h2 className="font-bold text-lg mb-4 text-slate-800">مديونيات الشركات</h2>
+              <StatCard
+                title="إجمالي المستحق"
+                value={formatCurrency(data.totalDebt)}
+                subtitle="مبالغ آجلة لم تُسدَّد بعد"
+                color="amber"
+              />
+              <Link
+                href="/companies"
+                className="mt-4 inline-block text-emerald-600 hover:text-emerald-700 text-sm font-medium"
+              >
+                عرض حسابات الشركات ←
+              </Link>
+            </div>
+
+            <div className="bg-white rounded-xl shadow-sm p-6">
+              <h2 className="font-bold text-lg mb-4 text-slate-800">مواعيد صيانة قادمة</h2>
+              {data.upcomingMaintenance.length === 0 ? (
+                <p className="text-slate-400 text-sm">لا توجد مواعيد صيانة قادمة</p>
+              ) : (
+                <ul className="space-y-3">
+                  {data.upcomingMaintenance.map((m, i) => (
+                    <li key={i} className="flex justify-between items-center p-3 bg-slate-50 rounded-lg">
+                      <div>
+                        <p className="font-medium text-slate-700">{m.vehicle_name}</p>
+                        <p className="text-sm text-slate-500">{m.description || "صيانة دورية"}</p>
+                      </div>
+                      <span className="text-sm text-amber-600 font-medium">{m.scheduled_date}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <Link
+                href="/monthly-expenses"
+                className="mt-4 inline-block text-emerald-600 hover:text-emerald-700 text-sm font-medium"
+              >
+                إدارة المصاريف الشهرية ←
+              </Link>
+            </div>
+          </div>
+
+          <div className="mt-8 grid grid-cols-1 md:grid-cols-3 gap-4">
+            <Link
+              href="/vehicles"
+              className="bg-emerald-600 hover:bg-emerald-700 text-white p-6 rounded-xl text-center transition-colors"
+            >
+              <span className="text-3xl block mb-2">🚗</span>
+              <span className="font-bold">إدارة العربيات</span>
+            </Link>
+            <Link
+              href="/companies"
+              className="bg-blue-600 hover:bg-blue-700 text-white p-6 rounded-xl text-center transition-colors"
+            >
+              <span className="text-3xl block mb-2">🏢</span>
+              <span className="font-bold">إدارة الشركات</span>
+            </Link>
+            <Link
+              href="/employees"
+              className="bg-purple-600 hover:bg-purple-700 text-white p-6 rounded-xl text-center transition-colors"
+            >
+              <span className="text-3xl block mb-2">👥</span>
+              <span className="font-bold">إدارة الموظفين</span>
+            </Link>
+          </div>
+        </>
+      ) : (
+        <div className="text-center py-20 text-slate-400">جاري التحميل...</div>
+      )}
+    </AppLayout>
   );
 }
