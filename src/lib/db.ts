@@ -1,4 +1,5 @@
-import { createClient, type Client, type InValue } from "@libsql/client";
+import { createClient as createWebClient, type Client } from "@libsql/client/web";
+import { createClient as createLocalClient } from "@libsql/client";
 import path from "path";
 import fs from "fs";
 
@@ -110,11 +111,35 @@ const SCHEMA_STATEMENTS = [
 let client: Client | null = null;
 let schemaReady: Promise<void> | null = null;
 
-function getDatabaseUrl(): string {
-  if (process.env.TURSO_DATABASE_URL) {
-    return process.env.TURSO_DATABASE_URL;
+function toHttpUrl(url: string): string {
+  if (url.startsWith("libsql://")) {
+    return url.replace("libsql://", "https://");
+  }
+  return url;
+}
+
+function getRemoteConfig(): { url: string; authToken: string } {
+  const url = process.env.TURSO_DATABASE_URL?.trim();
+  const authToken = process.env.TURSO_AUTH_TOKEN?.trim();
+
+  if (!url) {
+    throw new Error(
+      process.env.VERCEL
+        ? "قاعدة البيانات غير مهيأة: أضف TURSO_DATABASE_URL و TURSO_AUTH_TOKEN في إعدادات Vercel ثم أعد النشر."
+        : "قاعدة البيانات غير مهيأة: أضف TURSO_DATABASE_URL و TURSO_AUTH_TOKEN في ملف .env.local"
+    );
   }
 
+  if (!authToken) {
+    throw new Error(
+      "TURSO_AUTH_TOKEN مفقود. أنشئ Token من لوحة Turso وأضفه في Environment Variables."
+    );
+  }
+
+  return { url: toHttpUrl(url), authToken };
+}
+
+function getLocalUrl(): string {
   const dataDir = path.join(process.cwd(), "data");
   if (!fs.existsSync(dataDir)) {
     fs.mkdirSync(dataDir, { recursive: true });
@@ -124,13 +149,14 @@ function getDatabaseUrl(): string {
 
 function getClient(): Client {
   if (!client) {
-    const url = getDatabaseUrl();
-    const isRemote = url.startsWith("libsql://") || url.startsWith("https://");
+    const tursoUrl = process.env.TURSO_DATABASE_URL?.trim();
 
-    client = createClient({
-      url,
-      authToken: isRemote ? process.env.TURSO_AUTH_TOKEN : undefined,
-    });
+    if (tursoUrl || process.env.VERCEL) {
+      const { url, authToken } = getRemoteConfig();
+      client = createWebClient({ url, authToken });
+    } else {
+      client = createLocalClient({ url: getLocalUrl() });
+    }
   }
   return client;
 }
@@ -142,7 +168,10 @@ async function ensureSchema(): Promise<void> {
       for (const sql of SCHEMA_STATEMENTS) {
         await db.execute(sql);
       }
-    })();
+    })().catch((error) => {
+      schemaReady = null;
+      throw error;
+    });
   }
   await schemaReady;
 }
@@ -165,18 +194,18 @@ class PreparedStatement {
     private readonly sql: string
   ) {}
 
-  async all<T = Record<string, unknown>>(...args: InValue[]): Promise<T[]> {
+  async all<T = Record<string, unknown>>(...args: import("@libsql/client").InValue[]): Promise<T[]> {
     await ensureSchema();
     const result = await this.db.execute({ sql: this.sql, args });
     return result.rows.map((row) => rowToRecord(row as Record<string, unknown>)) as T[];
   }
 
-  async get<T = Record<string, unknown>>(...args: InValue[]): Promise<T | undefined> {
+  async get<T = Record<string, unknown>>(...args: import("@libsql/client").InValue[]): Promise<T | undefined> {
     const rows = await this.all<T>(...args);
     return rows[0];
   }
 
-  async run(...args: InValue[]): Promise<{ lastInsertRowid: number }> {
+  async run(...args: import("@libsql/client").InValue[]): Promise<{ lastInsertRowid: number }> {
     await ensureSchema();
     const result = await this.db.execute({ sql: this.sql, args });
     return { lastInsertRowid: Number(result.lastInsertRowid ?? 0) };
@@ -197,4 +226,15 @@ export async function getDb(): Promise<Database> {
     dbInstance = new Database();
   }
   return dbInstance;
+}
+
+export async function checkDbConnection(): Promise<{ ok: boolean; message: string }> {
+  try {
+    const db = await getDb();
+    await db.prepare("SELECT 1 as ok").get();
+    return { ok: true, message: "قاعدة البيانات متصلة" };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "فشل الاتصال بقاعدة البيانات";
+    return { ok: false, message };
+  }
 }
