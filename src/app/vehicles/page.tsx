@@ -11,10 +11,18 @@ export default function VehiclesPage() {
   const [showModal, setShowModal] = useState(false);
   const [form, setForm] = useState({ name: "", plate_number: "", model: "", notes: "" });
   const [error, setError] = useState("");
+  const [loadError, setLoadError] = useState("");
 
   async function load() {
+    setLoadError("");
     const res = await fetch("/api/vehicles");
-    setVehicles(await res.json());
+    const data = await res.json();
+    if (!res.ok) {
+      setVehicles([]);
+      setLoadError(data.error || "فشل تحميل العربيات");
+      return;
+    }
+    setVehicles(Array.isArray(data) ? data : []);
   }
 
   useEffect(() => {
@@ -29,9 +37,9 @@ export default function VehiclesPage() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(form),
     });
+    const data = await res.json();
     if (!res.ok) {
-      const data = await res.json();
-      setError(data.error);
+      setError(data.error || "فشل الحفظ");
       return;
     }
     setShowModal(false);
@@ -54,7 +62,21 @@ export default function VehiclesPage() {
         </button>
       </div>
 
-      {vehicles.length === 0 ? (
+      {loadError && (
+        <div className="bg-amber-50 border border-amber-300 rounded-xl p-5 mb-6 text-amber-900">
+          <p className="font-bold mb-1">قاعدة البيانات غير جاهزة على Vercel</p>
+          <p className="text-sm">{loadError}</p>
+          <p className="text-sm mt-2">
+            افتح{" "}
+            <a href="/api/health" className="underline font-medium" target="_blank" rel="noreferrer">
+              /api/health
+            </a>{" "}
+            للتأكد من الإعداد.
+          </p>
+        </div>
+      )}
+
+      {!loadError && vehicles.length === 0 ? (
         <div className="bg-white rounded-xl p-12 text-center text-slate-400">
           <p className="text-4xl mb-4">🚗</p>
           <p>لا توجد عربيات مسجلة بعد</p>
@@ -65,7 +87,7 @@ export default function VehiclesPage() {
             أضف أول عربية
           </button>
         </div>
-      ) : (
+      ) : !loadError ? (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {vehicles.map((v) => (
             <Link
@@ -85,7 +107,7 @@ export default function VehiclesPage() {
             </Link>
           ))}
         </div>
-      )}
+      ) : null}
 
       <Modal isOpen={showModal} onClose={() => setShowModal(false)} title="إضافة عربية جديدة">
         <form onSubmit={handleSubmit} className="space-y-4">
