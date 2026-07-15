@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import AppLayout from "@/components/AppLayout";
@@ -26,6 +26,10 @@ export default function VehicleDetailPage() {
   const [showTripModal, setShowTripModal] = useState(false);
   const [showExpenseModal, setShowExpenseModal] = useState(false);
   const [activeTab, setActiveTab] = useState<"trips" | "expenses">("trips");
+  const [savingTrip, setSavingTrip] = useState(false);
+  const [savingExpense, setSavingExpense] = useState(false);
+  const tripSubmitting = useRef(false);
+  const expenseSubmitting = useRef(false);
 
   const [tripForm, setTripForm] = useState({
     destination: "",
@@ -69,56 +73,74 @@ export default function VehicleDetailPage() {
 
   async function handleTripSubmit(e: React.FormEvent) {
     e.preventDefault();
-    await fetch(`/api/vehicles/${id}/trips`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        destination: tripForm.destination,
-        amount: parseFloat(tripForm.amount),
-        payment_type: tripForm.payment_type,
-        paid_amount: tripForm.payment_type === "partial" ? parseFloat(tripForm.paid_amount) : 0,
-        trip_date: tripForm.trip_date,
-        trip_time: tripForm.trip_time,
-        company_id: tripForm.trip_for === "company" ? parseInt(tripForm.company_id) : null,
-        client_name: tripForm.trip_for === "client" ? tripForm.client_name : null,
-        notes: tripForm.notes,
-      }),
-    });
-    setShowTripModal(false);
-    setTripForm({
-      destination: "",
-      amount: "",
-      payment_type: "cash",
-      paid_amount: "",
-      trip_date: todayDate(),
-      trip_time: nowTime(),
-      company_id: "",
-      client_name: "",
-      notes: "",
-      trip_for: "client",
-    });
-    load();
+    if (tripSubmitting.current || savingTrip) return;
+    tripSubmitting.current = true;
+    setSavingTrip(true);
+    try {
+      const res = await fetch(`/api/vehicles/${id}/trips`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          destination: tripForm.destination,
+          amount: parseFloat(tripForm.amount),
+          payment_type: tripForm.payment_type,
+          paid_amount: tripForm.payment_type === "partial" ? parseFloat(tripForm.paid_amount) : 0,
+          trip_date: tripForm.trip_date,
+          trip_time: tripForm.trip_time,
+          company_id: tripForm.trip_for === "company" ? parseInt(tripForm.company_id) : null,
+          client_name: tripForm.trip_for === "client" ? tripForm.client_name : null,
+          notes: tripForm.notes,
+        }),
+      });
+      if (!res.ok) return;
+      setShowTripModal(false);
+      setTripForm({
+        destination: "",
+        amount: "",
+        payment_type: "cash",
+        paid_amount: "",
+        trip_date: todayDate(),
+        trip_time: nowTime(),
+        company_id: "",
+        client_name: "",
+        notes: "",
+        trip_for: "client",
+      });
+      await load();
+    } finally {
+      tripSubmitting.current = false;
+      setSavingTrip(false);
+    }
   }
 
   async function handleExpenseSubmit(e: React.FormEvent) {
     e.preventDefault();
-    await fetch(`/api/vehicles/${id}/expenses`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        ...expenseForm,
-        amount: parseFloat(expenseForm.amount),
-      }),
-    });
-    setShowExpenseModal(false);
-    setExpenseForm({
-      category: EXPENSE_CATEGORIES[0],
-      amount: "",
-      description: "",
-      expense_date: todayDate(),
-      expense_time: nowTime(),
-    });
-    load();
+    if (expenseSubmitting.current || savingExpense) return;
+    expenseSubmitting.current = true;
+    setSavingExpense(true);
+    try {
+      const res = await fetch(`/api/vehicles/${id}/expenses`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...expenseForm,
+          amount: parseFloat(expenseForm.amount),
+        }),
+      });
+      if (!res.ok) return;
+      setShowExpenseModal(false);
+      setExpenseForm({
+        category: EXPENSE_CATEGORIES[0],
+        amount: "",
+        description: "",
+        expense_date: todayDate(),
+        expense_time: nowTime(),
+      });
+      await load();
+    } finally {
+      expenseSubmitting.current = false;
+      setSavingExpense(false);
+    }
   }
 
   if (!vehicle) {
@@ -386,8 +408,12 @@ export default function VehicleDetailPage() {
               </select>
             </div>
           )}
-          <button type="submit" className="w-full bg-emerald-600 text-white py-2.5 rounded-lg font-medium">
-            حفظ المشوار
+          <button
+            type="submit"
+            disabled={savingTrip}
+            className="w-full bg-emerald-600 text-white py-2.5 rounded-lg font-medium disabled:opacity-60 disabled:cursor-not-allowed"
+          >
+            {savingTrip ? "جاري الحفظ..." : "حفظ المشوار"}
           </button>
         </form>
       </Modal>
@@ -449,8 +475,12 @@ export default function VehicleDetailPage() {
               className="w-full border rounded-lg px-3 py-2"
             />
           </div>
-          <button type="submit" className="w-full bg-red-500 text-white py-2.5 rounded-lg font-medium">
-            حفظ المصروف
+          <button
+            type="submit"
+            disabled={savingExpense}
+            className="w-full bg-red-500 text-white py-2.5 rounded-lg font-medium disabled:opacity-60 disabled:cursor-not-allowed"
+          >
+            {savingExpense ? "جاري الحفظ..." : "حفظ المصروف"}
           </button>
         </form>
       </Modal>
